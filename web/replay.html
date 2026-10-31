@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>GL replay</title>
+<canvas id="c" width="480" height="272"></canvas><pre id="log"></pre>
+<script type="module">
+import { GLRenderer, BD } from "./glrender.mjs";
+const log = (s) => (document.getElementById("log").textContent += s + "\n");
+const buf = await (await fetch(new URLSearchParams(location.search).get("t") || "../build/trace.glt")).arrayBuffer();
+const dv = new DataView(buf);
+// fake wasm core backed by a plain ArrayBuffer
+const MEM = new ArrayBuffer(64 << 20), VB = 0, BDo = 12 << 20, TO = 14 << 20;
+const state = { nb: 0, nv: 0, sums: [], keys: [], store: new Map() };
+const x = { memory: { buffer: MEM }, gpu_mode() {}, gpu_nbatch: () => state.nb, gpu_nvert: () => state.nv, gpu_vbuf: () => VB, gpu_bdesc: () => BDo, gpu_texout: () => TO,
+  gpu_texsum: (b) => state.sums[b] | 0, gpu_decode: (b) => { const e = state.store.get(state.keys[b]); if (!e) return 0; new Uint8Array(MEM, TO, e.data.length).set(e.data); return e.w | (e.h << 16); },
+  gpu_reset_batches() { state.nb = 0; state.nv = 0; } };
+const r = new GLRenderer(document.getElementById("c"), { x });
+let off = 0, n = 0, pres = 0;
+while (off < buf.byteLength) {
+  const type = dv.getUint32(off, true), len = dv.getUint32(off + 4, true); let p = off + 8; const end = p + len;
+  if (type === 1) {
+    const nb = dv.getUint32(p, true), nv = dv.getUint32(p + 4, true); p += 8;
+    new Uint8Array(MEM, BDo, nb * BD * 4).set(new Uint8Array(buf, p, nb * BD * 4)); p += nb * BD * 4;
+    new Uint8Array(MEM, VB, nv * 32).set(new Uint8Array(buf, p, nv * 32)); p += nv * 32;
+    const nt = dv.getUint32(p, true); p += 4; state.sums = []; state.keys = [];
+    for (let i = 0; i < nt; i++) {
+      const b = dv.getUint32(p, true), kl = dv.getUint32(p + 4, true), w = dv.getUint32(p + 8, true), h = dv.getUint32(p + 12, true); p += 16;
+      const id = new TextDecoder().decode(new Uint8Array(buf, p, kl)); p += kl;
+      let data = null; if (w) { data = new Uint8Array(buf.slice(p, p + w * h * 4)); p += w * h * 4; state.store.set(id, { w, h, data }); }
+      state.keys[b] = id; state.sums[b] = Number(id.split("|").pop()) >>> 0;
+    }
+    state.nb = nb; state.nv = nv; r.flush(); n++;
+  } else if (type === 2) { r.present(dv.getUint32(p, true)); pres++; }
+  off = end;
+}
+log(`replayed ${n} flushes, ${pres} presents, stats ${JSON.stringify(r.stats)}`);
+window.DONE = true;
+</script>

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PSP in the browser</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1116;--fg:#e6e9ef;--mut:#8b93a3;--acc:#5aa9ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;min-height:100vh}
+h1{font-size:18px;margin:4px 0}#screen,#glhost canvas{width:min(96vw,960px);aspect-ratio:480/272;background:#000;image-rendering:pixelated;border:1px solid #2a3140;border-radius:6px;display:block}
+#glhost{display:none}#drop{border:2px dashed #3a4356;border-radius:10px;padding:18px 28px;text-align:center;cursor:pointer;color:var(--mut)}#drop.hot{border-color:var(--acc);color:var(--fg)}
+#bar{display:flex;gap:16px;color:var(--mut);font-size:13px;flex-wrap:wrap;justify-content:center}pre{max-width:96vw;max-height:160px;overflow:auto;background:#141922;padding:8px;border-radius:6px;font-size:12px;color:var(--mut);white-space:pre-wrap}
+button{background:#1c2331;color:var(--fg);border:1px solid #2f394d;border-radius:6px;padding:6px 12px;cursor:pointer}
+kbd{background:#1c2331;border:1px solid #2f394d;border-radius:4px;padding:0 5px}
+</style></head><body>
+<h1>PSP emulator (wasm)</h1>
+<canvas id="screen" width="480" height="272"></canvas><div id="glhost"></div>
+<div id="bar"><span id="st">no game loaded</span><span id="sp"></span><button id="pause">Pause</button><button id="mute">Mute</button><label>frameskip <select id="skip"><option value="-1">auto</option><option>0</option><option>1</option><option>2</option><option>3</option></select></label><label><input type="checkbox" id="filt"> smooth textures</label><label><input type="checkbox" id="glon" checked> WebGL renderer (applies on next start)</label></div>
+<label id="drop">Drop a PSP game ISO here, or click to choose<input id="file" type="file" accept=".iso,.cso" hidden></label>
+<div style="color:var(--mut);font-size:13px;text-align:center">Arrows = D-pad · <kbd>Z</kbd> cross · <kbd>X</kbd> circle · <kbd>A</kbd> square · <kbd>S</kbd> triangle · <kbd>Q</kbd>/<kbd>W</kbd> L/R · <kbd>Enter</kbd> start · <kbd>Shift</kbd> select · <kbd>I J K L</kbd> analog</div>
+<pre id="log"></pre>
+<script>
+const $=id=>document.getElementById(id),cv=$("screen"),cx=cv.getContext("2d"),img=cx.createImageData(480,272),lg=$("log");
+let worker=null,ac=null,nextT=0,muted=false;
+function audioPush(buf){if(muted)return;if(!ac)return;const a=new Int16Array(buf),n=a.length>>1,ab=ac.createBuffer(2,n,44100),l=ab.getChannelData(0),r=ab.getChannelData(1);
+  for(let i=0;i<n;i++){l[i]=a[i*2]/32768;r[i]=a[i*2+1]/32768}
+  const now=ac.currentTime;if(nextT<now+0.02||nextT>now+0.4)nextT=now+0.06;const src=ac.createBufferSource();src.buffer=ab;src.connect(ac.destination);src.start(nextT);nextT+=n/44100}
+const out=s=>{lg.textContent+=s+"\n";lg.scrollTop=1e9};
+function start(file){
+  if(!ac){try{ac=new (window.AudioContext||window.webkitAudioContext)({sampleRate:44100})}catch(e){}} if(ac&&ac.state==="suspended")ac.resume();
+  if(worker)worker.terminate();
+  worker=new Worker("web/worker.mjs",{type:"module"});
+  let oc=null,transfer=[];
+  const useGl=$("glon").checked&&new URLSearchParams(location.search).get("gl")!=="0"&&typeof OffscreenCanvas!=="undefined"&&HTMLCanvasElement.prototype.transferControlToOffscreen;
+  $("glhost").textContent="";cv.style.display="block";$("glhost").style.display="none";
+  if(useGl){const c=document.createElement("canvas");c.width=480;c.height=272;$("glhost").appendChild(c);oc=c.transferControlToOffscreen();transfer=[oc]}
+  worker.onmessage=e=>{const m=e.data;
+    if(m.type==="frame"){new Uint32Array(img.data.buffer).set(new Uint32Array(m.buf));cx.putImageData(img,0,0)}
+    else if(m.type==="mode"){$("filt").checked=!!m.gl;setTimeout(opts,100);cv.style.display=m.gl?"none":"block";$("glhost").style.display=m.gl?"block":"none"}
+    else if(m.type==="audio")audioPush(m.buf);
+    else if(m.type==="status")$("st").textContent=m.text;
+    else if(m.type==="stats")$("sp").textContent=`speed ${m.speed}x · frameskip ${m.skip} · ${m.simSec}s emulated`;
+    else if(m.type==="log")out(m.text);
+    else if(m.type==="error"){$("st").textContent="error";out(m.text)}};
+  worker.onerror=e=>out("worker error: "+e.message);
+  worker.postMessage({type:"start",file,canvas:oc},transfer);setTimeout(opts,1500);
+  $("st").textContent="starting "+(file.name||file);
+}
+const qi=new URLSearchParams(location.search).get("iso");if(qi)addEventListener("load",()=>start(new URL(qi,location.href).href));
+$("file").onchange=e=>e.target.files[0]&&start(e.target.files[0]);
+const d=$("drop");d.ondragover=e=>{e.preventDefault();d.classList.add("hot")};d.ondragleave=()=>d.classList.remove("hot");
+d.ondrop=e=>{e.preventDefault();d.classList.remove("hot");const f=e.dataTransfer.files[0];f&&start(f)};
+$("mute").onclick=()=>{muted=!muted;$("mute").textContent=muted?"Unmute":"Mute"};
+const opts=()=>worker&&worker.postMessage({type:'opt',skip:Number($('skip').value),filter:$('filt').checked});$('skip').onchange=opts;$('filt').onchange=opts;
+let paused=false;$("pause").onclick=()=>{paused=!paused;$("pause").textContent=paused?"Resume":"Pause";worker&&worker.postMessage({type:"pause",on:paused})};
+// input
+const map={ArrowUp:0x10,ArrowRight:0x20,ArrowDown:0x40,ArrowLeft:0x80,z:0x4000,x:0x2000,a:0x8000,s:0x1000,q:0x100,w:0x200,Enter:0x8,Shift:0x1};
+let btn=0,ax=0,ay=0;const keys=new Set();
+function send(){let lx=128,ly=128;if(keys.has("j"))lx=0;if(keys.has("l"))lx=255;if(keys.has("i"))ly=0;if(keys.has("k"))ly=255;
+  let b=btn;const gp=(navigator.getGamepads&&navigator.getGamepads()[0]);
+  if(gp){const B=gp.buttons,p=i=>B[i]&&B[i].pressed;if(p(12))b|=0x10;if(p(13))b|=0x40;if(p(14))b|=0x80;if(p(15))b|=0x20;if(p(0))b|=0x4000;if(p(1))b|=0x2000;if(p(2))b|=0x8000;if(p(3))b|=0x1000;if(p(4))b|=0x100;if(p(5))b|=0x200;if(p(9))b|=0x8;if(p(8))b|=0x1;
+    lx=Math.round(128+gp.axes[0]*127);ly=Math.round(128+gp.axes[1]*127)}
+  worker&&worker.postMessage({type:"pad",buttons:b,lx,ly})}
+addEventListener("keydown",e=>{const k=e.key.length===1?e.key.toLowerCase():e.key;if(map[k]){btn|=map[k];e.preventDefault()}keys.add(k);send()});
+addEventListener("keyup",e=>{const k=e.key.length===1?e.key.toLowerCase():e.key;if(map[k])btn&=~map[k];keys.delete(k);send()});
+setInterval(send,50);
+</script></body></html>
