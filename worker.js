@@ -27,6 +27,7 @@ import { HleRenderer } from './gl-renderer.js';
 import { makeJitHost } from './jit-host.js';
 const jitHost = makeJitHost();
 let jitOn = true;          // CPU recompiler (?jit=0 turns it off)
+let build = '';            // build id from the page (cache-busts the wasm URLs)
 function setupJit() {
   if (!wasm || !wasm.g64_set_jit) return;
   try { wasm.g64_set_fast_mem(jitOn ? 1 : 0); wasm.g64_set_jit(jitOn ? 1 : 0); }
@@ -67,7 +68,7 @@ async function loadWasm() {
   const now = () => performance.now();
   if (self.crossOriginIsolated) {
     try {
-      wasmModule = await WebAssembly.compileStreaming(fetch(new URL('./goober64.wasm', import.meta.url)));
+      wasmModule = await WebAssembly.compileStreaming(fetch(new URL('./goober64.wasm?v=' + build, import.meta.url)));
       sharedMemory = new WebAssembly.Memory({ initial: 2048, maximum: 8192, shared: true });
       const inst = await WebAssembly.instantiate(wasmModule, { env: { memory: sharedMemory, g64_now: now, ...hleImports, ...jitHost.imports } });
       wasm = inst.exports;
@@ -78,7 +79,7 @@ async function loadWasm() {
       post({ type: 'log', text: 'threaded build failed, using single-threaded: ' + err });
     }
   }
-  const url = new URL('./goober64-st.wasm', import.meta.url);
+  const url = new URL('./goober64-st.wasm?v=' + build, import.meta.url);
   const IMPORTS = { env: { g64_now: now, ...hleImports, ...jitHost.imports } };
   let inst;
   try {
@@ -242,6 +243,7 @@ self.onmessage = async (e) => {
         hleOn = m.renderer !== 'accurate';
         hleScale = Math.max(1, Math.min(4, Number(m.scale) || 1));
         jitOn = m.jit !== false;
+        build = m.build || '';
         await loadWasm();
         setupHle();
         if (threaded) {
