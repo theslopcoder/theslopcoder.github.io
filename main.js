@@ -18,7 +18,7 @@ const saved = (k, d) => { try { return localStorage.getItem('g64-' + k) || d; } 
 const save = (k, v) => { try { localStorage.setItem('g64-' + k, v); } catch { /* private mode */ } };
 const renderer = params.get('renderer') || saved('renderer', 'gpu');
 const scale = params.get('scale') || saved('scale', '1');
-worker.postMessage({ type: 'init', threads: Number(params.get('threads') || 0), renderer, scale, trace: params.has('trace'), trace2: Number(params.get('trace2') || 0) });
+worker.postMessage({ type: 'init', threads: Number(params.get('threads') || 0), renderer, scale, trace: params.has('trace'), trace2: Number(params.get('trace2') || 0), jit: params.get('jit') !== '0' });
 const presenter = createPresenter(canvas, {
   onCredit: (n) => worker.postMessage({ type: 'credit', n }),
   onRecycle: (buf) => worker.postMessage({ type: 'recycle', buf }, [buf]),
@@ -154,7 +154,7 @@ function renderStats(s) {
     <tr><td>Load</td><td class=n>${fmt(s.load, 0)}%</td><td>${verdict} · biggest cost: ${hot}</td></tr>
     <tr><td>Present (page thread)</td><td class=n>${fmt(s.presentAvg)} ms</td><td>upload ${fmt(s.uploadAvg)} ms · ${s.video}</td></tr>
     <tr><td>Frames repeated / dropped</td><td class=n>${s.repeats} / ${s.drops}</td><td>queue ${fmt(s.queueAvg, 1)} frames · ${s.repeats || s.drops ? 'a visible hitch each' : 'smooth'}</td></tr>
-    <tr><td>Game's own frame rate</td><td class=n>${s.prof && s.prof.gameFrames != null ? fmt(s.prof.gameFrames / s.secs, 1) : '-'}</td><td>new pictures the game draws per second (DK64 aims for 30)</td></tr>
+    <tr><td>Game's own frame rate</td><td class=n>${s.prof && s.prof.gameFrames != null ? fmt(s.prof.gameFrames / s.secs, 1) : '-'}</td><td>new pictures the game draws per second (many games aim for 30)</td></tr>
     <tr><td>Pacing / display</td><td class=n>${fmt(s.displayHz,1)} Hz</td><td>${s.pacing} · audio drop/extra ${s.held}/${s.extra}</td></tr>
     <tr><td>Input → on screen</td><td class=n>${s.inputToShown == null ? '-' : fmt(s.inputToShown,1) + ' ms'}</td><td>excludes the game's own buffering</td></tr>
     </table>
@@ -170,6 +170,7 @@ function renderStats(s) {
     </table>
     <h3>Renderer</h3><div>${s.renderer || 'accurate'}${s.gl ? ` · ${fmt(s.gl.glMs / s.secs, 2)} ms/s GL · ${fmt(s.gl.draws / Math.max(s.vps, 1), 0)} draws/frame · ${fmt(s.gl.tris / Math.max(s.vps, 1), 0)} tris/frame · ${s.gl.programsTotal} shaders (+${s.gl.programs}) · ${s.gl.textures} textures (+${s.gl.texUploads}) · ${s.gl.targets} framebuffers · ${s.gl.misses} CPU-drawn frames` : ''}</div>
     <h3>Threads</h3><div>${s.threaded ? `threaded build · RDP on its own thread: ${s.asyncRdp ? 'yes' : 'no'} · scanline workers: ${s.rdpWorkers}` : 'single-threaded build (page not cross-origin isolated)'}</div>
+    <h3>CPU</h3><div>${s.jit ? `recompiler · ${s.jit.blocks} blocks · ${fmt(s.jit.native / Math.max(s.jit.native + s.jit.exec, 1) * 100, 0)}% native · ${s.jit.compileMs} ms compiling${s.jit.failures ? ` · ${s.jit.failures} failures` : ''}` : 'interpreter'}</div>
     <h3>System</h3><div>${gpuInfo.renderer || '?'} · ${navigator.hardwareConcurrency} logical cores · isolated ${crossOriginIsolated}</div>`;
   drawGraph(s);
 }

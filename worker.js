@@ -24,6 +24,19 @@ const post = (m, t) => self.postMessage(m, t || []);
 
 // ---------- GPU renderer (fast mode) ----------
 import { HleRenderer } from './gl-renderer.js';
+import { makeJitHost } from './jit-host.js';
+const jitHost = makeJitHost();
+let jitOn = true;          // CPU recompiler (?jit=0 turns it off)
+function setupJit() {
+  if (!wasm || !wasm.g64_set_jit) return;
+  try { wasm.g64_set_fast_mem(jitOn ? 1 : 0); wasm.g64_set_jit(jitOn ? 1 : 0); }
+  catch (err) { post({ type: 'log', text: 'recompiler unavailable: ' + err }); jitOn = false; }
+}
+function jitStats() {
+  if (!wasm || !jitOn) return null;
+  const a = new Float64Array(memBuf(), wasm.g64_jit_stats(), 9);
+  return { blocks: a[0], native: a[2], exec: a[3], interp: a[7], compileMs: Math.round(a[6]), failures: jitHost.stats.failures };
+}
 let hle = null;          // HleRenderer when the GPU renderer is on
 let hleOn = true;        // user setting (accurate software renderer when false)
 let hleScale = 1;
@@ -56,16 +69,17 @@ async function loadWasm() {
     try {
       wasmModule = await WebAssembly.compileStreaming(fetch(new URL('./goober64.wasm', import.meta.url)));
       sharedMemory = new WebAssembly.Memory({ initial: 2048, maximum: 8192, shared: true });
-      const inst = await WebAssembly.instantiate(wasmModule, { env: { memory: sharedMemory, g64_now: now, ...hleImports } });
+      const inst = await WebAssembly.instantiate(wasmModule, { env: { memory: sharedMemory, g64_now: now, ...hleImports, ...jitHost.imports } });
       wasm = inst.exports;
       threaded = true;
+      jitHost.attach(wasm, sharedMemory);
       return;
     } catch (err) {
       post({ type: 'log', text: 'threaded build failed, using single-threaded: ' + err });
     }
   }
   const url = new URL('./goober64-st.wasm', import.meta.url);
-  const IMPORTS = { env: { g64_now: now, ...hleImports } };
+  const IMPORTS = { env: { g64_now: now, ...hleImports, ...jitHost.imports } };
   let inst;
   try {
     inst = await WebAssembly.instantiateStreaming(fetch(url), IMPORTS);
@@ -73,6 +87,7 @@ async function loadWasm() {
     inst = await WebAssembly.instantiate(await (await fetch(url)).arrayBuffer(), IMPORTS);
   }
   wasm = inst.instance.exports;
+  jitHost.attach(wasm, wasm.memory);
 }
 
 // Start helper threads: `workers - 1` scanline workers plus one RDP thread.
@@ -210,7 +225,7 @@ function sendStats(now) {
     video: `${wasm.g64_video_width()}x${wasm.g64_video_height()}`, viMode,
     threaded, rdpWorkers: threaded ? wasm.g64_rdp_workers_active() : 1, asyncRdp,
     renderer: hle && hleOn ? `gpu x${hleScale}` : 'accurate', gl: hle ? hle.takeStats() : null,
-    prof, frameTimes: st.frameTimes,
+    jit: jitStats(), prof, frameTimes: st.frameTimes,
   };
   post({ type: 'stats', stats });
   post({ type: 'status', text: `emulation ${stats.load.toFixed(0)}% of frame budget · audio ${stats.audioFill.toFixed(0)} ms`, emu: true });
@@ -226,6 +241,7 @@ self.onmessage = async (e) => {
         self.G64_TRACE2 = m.trace2 ? performance.now() + m.trace2 * 1000 : 0;
         hleOn = m.renderer !== 'accurate';
         hleScale = Math.max(1, Math.min(4, Number(m.scale) || 1));
+        jitOn = m.jit !== false;
         await loadWasm();
         setupHle();
         if (threaded) {
@@ -265,6 +281,7 @@ self.onmessage = async (e) => {
         lastSaveGen = wasm.g64_save_generation();
         wasm.g64_set_vi_mode(viMode);
         setupHle();
+        setupJit();
         wasm.g64_prof_reset();
         loaded = true;
         credits = 0; st = newStats();
