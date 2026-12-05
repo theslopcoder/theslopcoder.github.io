@@ -41,6 +41,15 @@
   <label class="btn">Open ROM<input id="romfile" type="file" accept=".z64,.n64,.v64,.bin"></label>
   <button id="pause" disabled>Pause</button>
   <button id="reset" disabled>Reset</button>
+  <select id="renderer" title="Renderer (applies on the next ROM load or Reset)">
+    <option value="gpu" selected>Renderer: GPU (fast)</option>
+    <option value="accurate">Renderer: accurate (CPU)</option>
+  </select>
+  <select id="scale" title="GPU renderer resolution">
+    <option value="1" selected>Resolution: native</option>
+    <option value="2">Resolution: 2x</option>
+    <option value="3">Resolution: 3x</option>
+  </select>
   <select id="vimode" title="Video output">
     <option value="1" selected>Video: fast</option>
     <option value="0">Video: full VI filter (slower)</option>

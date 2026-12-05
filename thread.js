@@ -3,7 +3,7 @@
 // (an angrylion scanline worker, or the asynchronous RDP thread).
 self.onmessage = async (e) => {
   const { module, memory, entry, id, stackTop, tls } = e.data;
-  const { exports: x } = await WebAssembly.instantiate(module, { env: { memory, g64_now: () => performance.now() } });
+  const { exports: x } = await WebAssembly.instantiate(module, { env: { memory, g64_now: () => performance.now(), g64_hle_flush: () => {}, g64_hle_present: () => 0 } });
   x.__stack_pointer.value = stackTop;
   x.__wasm_init_tls(tls);
   self.postMessage({ type: 'started', entry, id });

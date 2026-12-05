@@ -22,6 +22,28 @@ function newStats() {
 
 const post = (m, t) => self.postMessage(m, t || []);
 
+// ---------- GPU renderer (fast mode) ----------
+import { HleRenderer } from './gl-renderer.js';
+let hle = null;          // HleRenderer when the GPU renderer is on
+let hleOn = true;        // user setting (accurate software renderer when false)
+let hleScale = 1;
+let gpuFrame = false;    // the last VI present came from the GPU renderer
+const hleImports = {
+  g64_hle_flush: (c, nc, v, nv, t, nt) => { if (hle) hle.flush(memBuf(), c, nc, v, nv, t, nt); },
+  g64_hle_present: (origin, fbw, w, h, siz) => {
+    gpuFrame = !!(hle && hle.present(origin, fbw, w, h, siz));
+    return gpuFrame ? 1 : 0;
+  },
+};
+function setupHle() {
+  if (hleOn && !hle) {
+    try { hle = new HleRenderer(new OffscreenCanvas(320, 240), hleScale); }
+    catch (err) { post({ type: 'log', text: 'GPU renderer unavailable: ' + err }); hleOn = false; }
+  }
+  if (wasm) wasm.g64_set_hle(hleOn && hle ? 1 : 0);
+  if (hle && !hleOn) hle.reset();
+}
+
 // Threaded build when the page is cross-origin isolated (shared memory available),
 // otherwise the single-threaded build.
 let threaded = false, wasmModule = null, sharedMemory = null;
@@ -34,7 +56,7 @@ async function loadWasm() {
     try {
       wasmModule = await WebAssembly.compileStreaming(fetch(new URL('./goober64.wasm', import.meta.url)));
       sharedMemory = new WebAssembly.Memory({ initial: 2048, maximum: 8192, shared: true });
-      const inst = await WebAssembly.instantiate(wasmModule, { env: { memory: sharedMemory, g64_now: now } });
+      const inst = await WebAssembly.instantiate(wasmModule, { env: { memory: sharedMemory, g64_now: now, ...hleImports } });
       wasm = inst.exports;
       threaded = true;
       return;
@@ -43,7 +65,7 @@ async function loadWasm() {
     }
   }
   const url = new URL('./goober64-st.wasm', import.meta.url);
-  const IMPORTS = { env: { g64_now: now } };
+  const IMPORTS = { env: { g64_now: now, ...hleImports } };
   let inst;
   try {
     inst = await WebAssembly.instantiateStreaming(fetch(url), IMPORTS);
@@ -149,6 +171,13 @@ function pump() {
 // ---------- frames to the page ----------
 const pool = [];
 function sendFrame(inT) {
+  const bitmap = hle && hleOn && gpuFrame ? hle.snapshot() : null;
+  if (bitmap) {
+    const ft = (wasm.g64_frame_time_us() || 16683) / 1000;
+    post({ type: 'frame', w: bitmap.width, h: bitmap.height, bitmap, ft, inT }, [bitmap]);
+    st.presented++;
+    return;
+  }
   const w = wasm.g64_video_width(), h = wasm.g64_video_height();
   const ft = (wasm.g64_frame_time_us() || 16683) / 1000;
   // Video off (e.g. while booting): still send a frame so the page keeps its rhythm
@@ -180,6 +209,7 @@ function sendStats(now) {
     audioRate: wasm.g64_audio_freq(),
     video: `${wasm.g64_video_width()}x${wasm.g64_video_height()}`, viMode,
     threaded, rdpWorkers: threaded ? wasm.g64_rdp_workers_active() : 1, asyncRdp,
+    renderer: hle && hleOn ? `gpu x${hleScale}` : 'accurate', gl: hle ? hle.takeStats() : null,
     prof, frameTimes: st.frameTimes,
   };
   post({ type: 'stats', stats });
@@ -192,7 +222,12 @@ self.onmessage = async (e) => {
   try {
     switch (m.type) {
       case 'init':
+        self.G64_TRACE = !!m.trace;
+        self.G64_TRACE2 = m.trace2 ? performance.now() + m.trace2 * 1000 : 0;
+        hleOn = m.renderer !== 'accurate';
+        hleScale = Math.max(1, Math.min(4, Number(m.scale) || 1));
         await loadWasm();
+        setupHle();
         if (threaded) {
           rdpWorkers = m.threads > 0 ? m.threads : autoWorkers();
           await startThreads(rdpWorkers);
@@ -229,6 +264,7 @@ self.onmessage = async (e) => {
         }
         lastSaveGen = wasm.g64_save_generation();
         wasm.g64_set_vi_mode(viMode);
+        setupHle();
         wasm.g64_prof_reset();
         loaded = true;
         credits = 0; st = newStats();
@@ -242,6 +278,14 @@ self.onmessage = async (e) => {
       case 'pause':
         paused = m.paused;
         schedule();
+        break;
+      case 'renderer':
+        hleOn = m.mode !== 'accurate';
+        setupHle();
+        break;
+      case 'scale':
+        hleScale = Math.max(1, Math.min(4, Number(m.scale) || 1));
+        if (hle) hle.setScale(hleScale);
         break;
       case 'vimode':
         viMode = m.mode;

@@ -95,6 +95,16 @@ export function createPresenter(canvas, { onCredit, onRecycle }) {
     st.uploadMs += performance.now() - t;
   }
 
+  function uploadBitmap(f) {
+    const t = performance.now();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, f.bitmap);
+    texW = f.bitmap.width; texH = f.bitmap.height;
+    f.bitmap.close();
+    hasImage = true;
+    st.uploadMs += performance.now() - t;
+  }
+
   function draw() {
     const t = performance.now();
     const r = canvas.getBoundingClientRect();
@@ -131,12 +141,12 @@ export function createPresenter(canvas, { onCredit, onRecycle }) {
   }
 
   function show(f) {
-    if (f.buf) upload(f); else hasImage = false;
+    if (f.bitmap) uploadBitmap(f); else if (f.buf) upload(f); else hasImage = false;
     st.shown++;
     if (f.inT) { st.lagSum += performance.timeOrigin + performance.now() - f.inT; st.lagN++; }
     recycle(f);
   }
-  const recycle = (f) => { if (f.buf) onRecycle(f.buf); };
+  const recycle = (f) => { if (f.buf) onRecycle(f.buf); else if (f.bitmap) f.bitmap.close(); };
 
   function frame(t) {
     requestAnimationFrame(frame);

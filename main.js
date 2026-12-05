@@ -13,7 +13,12 @@ if (!window.crossOriginIsolated) {
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 const params = new URLSearchParams(location.search);
 // ?threads=N forces N renderer workers (1 = no scanline split); default: automatic.
-worker.postMessage({ type: 'init', threads: Number(params.get('threads') || 0) });
+// Renderer and resolution: URL (?renderer=accurate, ?scale=2) > saved choice > default.
+const saved = (k, d) => { try { return localStorage.getItem('g64-' + k) || d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem('g64-' + k, v); } catch { /* private mode */ } };
+const renderer = params.get('renderer') || saved('renderer', 'gpu');
+const scale = params.get('scale') || saved('scale', '1');
+worker.postMessage({ type: 'init', threads: Number(params.get('threads') || 0), renderer, scale, trace: params.has('trace'), trace2: Number(params.get('trace2') || 0) });
 const presenter = createPresenter(canvas, {
   onCredit: (n) => worker.postMessage({ type: 'credit', n }),
   onRecycle: (buf) => worker.postMessage({ type: 'recycle', buf }, [buf]),
@@ -99,6 +104,10 @@ $('pause').onclick = () => {
 };
 $('reset').onclick = () => lastRomFile && loadRom(lastRomFile);
 $('vimode').onchange = (e) => worker.postMessage({ type: 'vimode', mode: Number(e.target.value) });
+$('renderer').value = renderer;
+$('scale').value = scale;
+$('renderer').onchange = (e) => { save('renderer', e.target.value); worker.postMessage({ type: 'renderer', mode: e.target.value }); };
+$('scale').onchange = (e) => { save('scale', e.target.value); worker.postMessage({ type: 'scale', scale: Number(e.target.value) }); };
 $('fullscreen').onclick = () => $('stage').requestFullscreen?.();
 $('exportsave').onclick = () => {
   if (!lastSave) return;
@@ -159,6 +168,7 @@ function renderStats(s) {
     <tr><td>Buffer</td><td class=n>${fmt(s.audioFill, 0)} ms</td><td>min ${fmt(s.audioMin, 0)} · max ${fmt(s.audioMax, 0)} · underruns ${s.underruns}</td></tr>
     <tr><td>Game rate</td><td class=n>${s.audioRate} Hz</td><td>pump ${fmt(s.audioPumpAvg, 3)} ms/frame</td></tr>
     </table>
+    <h3>Renderer</h3><div>${s.renderer || 'accurate'}${s.gl ? ` · ${fmt(s.gl.glMs / s.secs, 2)} ms/s GL · ${fmt(s.gl.draws / Math.max(s.vps, 1), 0)} draws/frame · ${fmt(s.gl.tris / Math.max(s.vps, 1), 0)} tris/frame · ${s.gl.programsTotal} shaders (+${s.gl.programs}) · ${s.gl.textures} textures (+${s.gl.texUploads}) · ${s.gl.targets} framebuffers · ${s.gl.misses} CPU-drawn frames` : ''}</div>
     <h3>Threads</h3><div>${s.threaded ? `threaded build · RDP on its own thread: ${s.asyncRdp ? 'yes' : 'no'} · scanline workers: ${s.rdpWorkers}` : 'single-threaded build (page not cross-origin isolated)'}</div>
     <h3>System</h3><div>${gpuInfo.renderer || '?'} · ${navigator.hardwareConcurrency} logical cores · isolated ${crossOriginIsolated}</div>`;
   drawGraph(s);
