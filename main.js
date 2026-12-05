@@ -12,7 +12,7 @@ if (!window.crossOriginIsolated) {
 
 // Build id: shown in the debug report, and appended to the worker URL so a new deploy isn't
 // hidden behind a cached copy of the old one.
-const BUILD = '2026-12-05.2';
+const BUILD = '2026-12-05.3';
 const worker = new Worker(new URL('./worker.js?v=' + BUILD, import.meta.url), { type: 'module' });
 const params = new URLSearchParams(location.search);
 // ?threads=N forces N renderer workers (1 = no scanline split); default: automatic.
@@ -21,7 +21,7 @@ const saved = (k, d) => { try { return localStorage.getItem('g64-' + k) || d; } 
 const save = (k, v) => { try { localStorage.setItem('g64-' + k, v); } catch { /* private mode */ } };
 const renderer = params.get('renderer') || saved('renderer', 'gpu');
 const scale = params.get('scale') || saved('scale', '1');
-worker.postMessage({ type: 'init', threads: Number(params.get('threads') || 0), renderer, scale, trace: params.has('trace'), trace2: Number(params.get('trace2') || 0), jit: params.get('jit') !== '0', build: BUILD });
+worker.postMessage({ type: 'init', threads: Number(params.get('threads') || 0), renderer, scale, trace: params.has('trace'), trace2: Number(params.get('trace2') || 0), jit: params.get('jit') !== '0', audioHle: params.get('audio') !== 'lle', build: BUILD });
 const presenter = createPresenter(canvas, {
   onCredit: (n) => worker.postMessage({ type: 'credit', n }),
   onRecycle: (buf) => worker.postMessage({ type: 'recycle', buf }, [buf]),

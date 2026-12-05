@@ -27,11 +27,15 @@ import { HleRenderer } from './gl-renderer.js';
 import { makeJitHost } from './jit-host.js';
 const jitHost = makeJitHost();
 let jitOn = true;          // CPU recompiler (?jit=0 turns it off)
+let audioHle = true;       // audio HLE (?audio=lle turns it off)
 let build = '';            // build id from the page (cache-busts the wasm URLs)
 function setupJit() {
   if (!wasm || !wasm.g64_set_jit) return;
   try { wasm.g64_set_fast_mem(jitOn ? 1 : 0); wasm.g64_set_jit(jitOn ? 1 : 0); }
   catch (err) { post({ type: 'log', text: 'recompiler unavailable: ' + err }); jitOn = false; }
+  // audio tasks through the built-in audio HLE instead of the RSP interpreter (?audio=lle turns it off)
+  try { wasm.g64_set_audio_hle(audioHle ? 1 : 0); }
+  catch (err) { post({ type: 'log', text: 'audio HLE unavailable: ' + err }); audioHle = false; }
 }
 function jitStats() {
   if (!wasm || !jitOn) return null;
@@ -226,7 +230,7 @@ function sendStats(now) {
     video: `${wasm.g64_video_width()}x${wasm.g64_video_height()}`, viMode,
     threaded, rdpWorkers: threaded ? wasm.g64_rdp_workers_active() : 1, asyncRdp,
     renderer: hle && hleOn ? `gpu x${hleScale}` : 'accurate', gl: hle ? hle.takeStats() : null,
-    jit: jitStats(), prof, frameTimes: st.frameTimes,
+    jit: jitStats(), audioHle, prof, frameTimes: st.frameTimes,
   };
   post({ type: 'stats', stats });
   post({ type: 'status', text: `emulation ${stats.load.toFixed(0)}% of frame budget · audio ${stats.audioFill.toFixed(0)} ms`, emu: true });
@@ -243,6 +247,7 @@ self.onmessage = async (e) => {
         hleOn = m.renderer !== 'accurate';
         hleScale = Math.max(1, Math.min(4, Number(m.scale) || 1));
         jitOn = m.jit !== false;
+        audioHle = m.audioHle !== false;
         build = m.build || '';
         await loadWasm();
         setupHle();
